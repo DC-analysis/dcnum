@@ -9,6 +9,7 @@ import json
 import logging
 import multiprocessing as mp
 import pathlib
+import time
 from typing import Literal
 import uuid
 
@@ -51,6 +52,12 @@ def compress(path_in: pathlib.Path | str,
     file contains all data of the measurement. Internal basins (e.g. a
     mapped "image_bg" feature) are kept as internal basins and the basin
     definitions of the input file are copied.
+
+    The "dcnum-compress" log in the output file contains the parameters
+    and timing information: the wall-clock time and the time spent
+    reading the input data, chopping the images, compressing the data in
+    memory (each summed over all processes), and writing the data to
+    disk.
 
     Parameters
     ----------
@@ -98,6 +105,7 @@ def compress(path_in: pathlib.Path | str,
         basins), if a path in `basin_paths` is not a file basin of the
         input file, or if features required for cropping are missing
     """
+    t0 = time.perf_counter()
     path_in = pathlib.Path(path_in)
     path_out = pathlib.Path(path_out)
     if path_out.exists():
@@ -138,16 +146,31 @@ def compress(path_in: pathlib.Path | str,
                 initializer=_init_worker,
                 initargs=(hd_worker,))
         with executor, h5py.File(path_temp, "w", libver="latest") as h5out:
-            Compressor(hd=hd,
-                       h5out=h5out,
-                       executor=executor,
-                       num_procs=num_procs,
-                       ds_kwds=ds_kwds,
-                       crop_event_images=crop_event_images,
-                       crop_method=crop_method,
-                       pad_um=pad_um,
-                       progress_callback=progress_callback,
-                       ).run()
+            compressor = Compressor(hd=hd,
+                                    h5out=h5out,
+                                    executor=executor,
+                                    num_procs=num_procs,
+                                    ds_kwds=ds_kwds,
+                                    crop_event_images=crop_event_images,
+                                    crop_method=crop_method,
+                                    pad_um=pad_um,
+                                    progress_callback=progress_callback,
+                                    )
+            compressor.run()
+            times = compressor.times
+            timing = {
+                "time wall clock [s]": time.perf_counter() - t0,
+                "time reading from disk (sum over processes) [s]":
+                    times["read"],
+                "time chopping (sum over processes) [s]": times["chop"],
+                "time compression in memory (sum over processes) [s]":
+                    times["compress"],
+                "time writing to disk [s]": times["write"],
+            }
+            timing = {key: round(val, 3) for key, val in timing.items()}
+            logger.info(f"Compressed '{path_in}' to '{path_out}'")
+            for key, val in timing.items():
+                logger.info(f"{key}: {val}")
             store_compress_log(
                 hd=hd,
                 h5out=h5out,
@@ -157,7 +180,7 @@ def compress(path_in: pathlib.Path | str,
                         "crop_method": crop_method,
                         "pad_um": pad_um,
                         "basin_paths": [str(p) for p in basin_paths or []],
-                        })
+                        } | timing)
     except BaseException:
         path_temp.unlink(missing_ok=True)
         raise
@@ -201,12 +224,17 @@ class Compressor:
         self.pending_writes: deque[tuple] = deque()
         self.bytes_total = 0
         self.bytes_done = 0
+        #: time spent reading, chopping, and compressing (summed over all
+        #: processes), and writing to the output file
+        self.times = {"read": 0.0, "chop": 0.0, "compress": 0.0, "write": 0.0}
 
     def run(self):
         """Compress all data"""
         h5in = self.h5in
         h5out = self.h5out
+        t0 = time.perf_counter()
         copy_metadata(h5_src=h5in, h5_dst=h5out)
+        self.times["write"] += time.perf_counter() - t0
 
         # Basins of the input file
         internal_features = set()
@@ -270,15 +298,20 @@ class Compressor:
         roi_shape = image.shape[1:]
         num_events = len(image)
         dtype = image.dtype
-        shapes = chop.get_event_shapes(size_x=hd["size_x"][:],
-                                       size_y=hd["size_y"][:],
+        t0 = time.perf_counter()
+        size_x = hd["size_x"][:]
+        size_y = hd["size_y"][:]
+        frame = hd["frame"][:]
+        self.times["read"] += time.perf_counter() - t0
+        shapes = chop.get_event_shapes(size_x=size_x,
+                                       size_y=size_y,
                                        pixel_size=hd.pixel_size,
                                        roi_shape=roi_shape,
                                        pad_um=self.pad_um)
         clusters, num_clusters = chop.get_clusters(shapes=shapes,
                                                    dtype=dtype)
         index = np.zeros((num_events, 5), dtype=np.int64)
-        index[:, 4] = chop.get_sibling_links(hd["frame"][:])
+        index[:, 4] = chop.get_sibling_links(frame)
 
         grp = self.h5out.require_group("basin_events/image")
         grp.attrs["inverse_background_feature"] = "image_bg"
@@ -338,7 +371,8 @@ class Compressor:
                     pad_um=self.pad_um,
                     crop_method=self.crop_method)))
             start, stop, future = pending_chops.popleft()
-            offsets, chopped = future.result()
+            times, (offsets, chopped) = future.result()
+            self.add_times(times)
             index[start:stop, 2:4] = offsets
             for ii, data in zip(range(start, stop), chopped):
                 caches[clusters[ii]].append(data)
@@ -348,6 +382,7 @@ class Compressor:
         for cid in caches:
             flush(cid, final=True)
 
+        t0 = time.perf_counter()
         grp.create_dataset(
             name="index",
             data=index,
@@ -355,6 +390,7 @@ class Compressor:
             chunks=HDF5Writer.get_best_nd_chunks((5,), index.dtype),
             **self.ds_kwds)
         chop.store_chopped_basin(self.h5out, "image")
+        self.times["write"] += time.perf_counter() - t0
 
     def compress_feature(self, feat):
         """Write the feature `feat` to the "events" group"""
@@ -390,11 +426,18 @@ class Compressor:
     def copy_object(self, name):
         """Copy an HDF5 object (if it does not exist in the output)"""
         if name not in self.h5out:
+            t0 = time.perf_counter()
             group, obj = name.rsplit("/", 1)
             h5py.h5o.copy(src_loc=self.h5in[group].id,
                           src_name=obj.encode(),
                           dst_loc=self.h5out.require_group(group).id,
                           dst_name=obj.encode())
+            self.times["write"] += time.perf_counter() - t0
+
+    def add_times(self, times):
+        """Add the times (e.g. of a worker job) to `self.times`"""
+        for key, val in times.items():
+            self.times[key] += val
 
     def add_progress(self, num_bytes):
         self.bytes_done += num_bytes
@@ -404,7 +447,7 @@ class Compressor:
     def submit_write(self, ds, offset, data, account=True):
         """Compress `data` in a worker and write it to `ds` at `offset`"""
         self.wait_for_writes(self.max_pending)
-        future = self.executor.submit(compress_chunks,
+        future = self.executor.submit(_worker_compress_array,
                                       data=data,
                                       chunk_size=ds.chunks[0],
                                       ds_kwds=self.ds_kwds)
@@ -414,7 +457,11 @@ class Compressor:
         """Write the compressed data until `max_pending` jobs are left"""
         while len(self.pending_writes) > max_pending:
             future, ds, offset, num, account = self.pending_writes.popleft()
-            write_raw_chunks(ds, offset, future.result())
+            times, raw_chunks = future.result()
+            self.add_times(times)
+            t0 = time.perf_counter()
+            write_raw_chunks(ds, offset, raw_chunks)
+            self.times["write"] += time.perf_counter() - t0
             if account:
                 self.add_progress(num * get_data_size(ds) // len(ds))
 
@@ -616,9 +663,16 @@ def _get_worker_hd() -> HDF5Data:
 
 
 def _worker_chop_image(start, stop, shapes, pad_um, crop_method):
-    """Chop the "image" data of the events from `start` to `stop`"""
+    """Chop the "image" data of the events from `start` to `stop`
+
+    Returns the reading and chopping times and the chopped data.
+    """
     hd = _get_worker_hd()
+    t0 = time.perf_counter()
     mask = get_feature_data(hd, "mask")[start:stop]
+    image = get_feature_data(hd, "image")[start:stop]
+    image_bg = get_feature_data(hd, "image_bg")[start:stop]
+    t1 = time.perf_counter()
     offsets = chop.get_event_offsets(mask=mask,
                                      shapes=shapes,
                                      pixel_size=hd.pixel_size,
@@ -627,16 +681,32 @@ def _worker_chop_image(start, stop, shapes, pad_um, crop_method):
                                             pixel_size=hd.pixel_size,
                                             pad_um=pad_um)
     chopped = chop.chop_events(
-        data=get_feature_data(hd, "image")[start:stop],
-        data_bg=get_feature_data(hd, "image_bg")[start:stop],
+        data=image,
+        data_bg=image_bg,
         shapes=shapes,
         offsets=offsets,
         mask=mask,
         dilation_structure=structure)
-    return offsets, chopped
+    times = {"read": t1 - t0, "chop": time.perf_counter() - t1}
+    return times, (offsets, chopped)
+
+
+def _worker_compress_array(data, chunk_size, ds_kwds):
+    """Compress `data`, return the compression time and the raw chunks"""
+    t0 = time.perf_counter()
+    raw_chunks = compress_chunks(data, chunk_size=chunk_size,
+                                 ds_kwds=ds_kwds)
+    return {"compress": time.perf_counter() - t0}, raw_chunks
 
 
 def _worker_compress_feature(feat, start, stop, chunk_size, ds_kwds):
-    """Compress the data of `feat` from `start` to `stop`"""
+    """Compress the data of `feat` from `start` to `stop`
+
+    Returns the reading and compression times and the raw chunks.
+    """
+    t0 = time.perf_counter()
     data = get_feature_data(_get_worker_hd(), feat)[start:stop]
-    return compress_chunks(data, chunk_size=chunk_size, ds_kwds=ds_kwds)
+    t_read = time.perf_counter() - t0
+    times, raw_chunks = _worker_compress_array(data, chunk_size=chunk_size,
+                                               ds_kwds=ds_kwds)
+    return times | {"read": t_read}, raw_chunks

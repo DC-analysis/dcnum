@@ -1,4 +1,5 @@
 import json
+import logging
 
 import h5py
 import numpy as np
@@ -227,6 +228,40 @@ def test_compress_log(tmp_path):
         for key in hd1.logs:
             if key != "dcnum-compress":
                 assert key in hd2.logs
+
+
+@pytest.mark.parametrize("crop_event_images", [True, False])
+def test_compress_timing(tmp_path, caplog, crop_event_images):
+    """Timing information is logged and stored in the log"""
+    path_in = write_synthetic_file(tmp_path / "in.rtdc")
+    path_out = tmp_path / "out.rtdc"
+    with caplog.at_level(logging.INFO, logger="dcnum.write.compression"):
+        write.compress(path_in, path_out,
+                       crop_event_images=crop_event_images,
+                       num_procs=1)
+    keys = ["time wall clock [s]",
+            "time reading from disk (sum over processes) [s]",
+            "time chopping (sum over processes) [s]",
+            "time compression in memory (sum over processes) [s]",
+            "time writing to disk [s]",
+            ]
+    with read.HDF5Data(path_out) as hd:
+        log = json.loads("\n".join(hd.logs["dcnum-compress"]))
+    times = [log[key] for key in keys]
+    t_wall, t_read, t_chop, t_compress, t_write = times
+    assert t_read > 0
+    assert t_compress > 0
+    assert t_write > 0
+    if crop_event_images:
+        assert t_chop > 0
+    else:
+        assert t_chop == 0
+    # With one process, the times add up (rounded to 1 ms).
+    assert t_wall >= t_read + t_chop + t_compress + t_write - 0.004
+    # one line per timing value
+    messages = [rec.getMessage() for rec in caplog.records]
+    for key, value in zip(keys, times):
+        assert f"{key}: {value}" in messages
 
 
 def test_compress_progress(tmp_path):
