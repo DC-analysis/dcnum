@@ -31,6 +31,12 @@ CROP_REQUIRED_FEATURES = ["frame", "image_bg", "mask", "size_x", "size_y"]
 #: Approximate size of the uncompressed data processed in one worker job
 JOB_SIZE_BYTES = 16 * 1024 ** 2
 
+#: HDF5 filter ID of Zstandard compression
+ZSTD_FILTER_ID = 32015
+
+#: Compression level of the Zstandard HDF5 filter without parameters
+ZSTD_DEFAULT_LEVEL = 3
+
 #: HDF5Data instance of the input file in the worker processes
 _worker_hd: HDF5Data | None = None
 
@@ -52,6 +58,12 @@ def compress(path_in: pathlib.Path | str,
     file contains all data of the measurement. Internal basins (e.g. a
     mapped "image_bg" feature) are kept as internal basins and the basin
     definitions of the input file are copied.
+
+    Features that are already compressed with Zstandard at the requested
+    or a higher compression level are copied without compressing them
+    again (this also applies to all features if `compression` is
+    "none"). Features from mapped basins and chopped data are always
+    compressed.
 
     The "dcnum-compress" log in the output file contains the parameters
     and timing information: the wall-clock time and the time spent
@@ -180,6 +192,7 @@ def compress(path_in: pathlib.Path | str,
                         "crop_method": crop_method,
                         "pad_um": pad_um,
                         "basin_paths": [str(p) for p in basin_paths or []],
+                        "copied features": compressor.features_copied,
                         } | timing)
     except BaseException:
         path_temp.unlink(missing_ok=True)
@@ -227,6 +240,10 @@ class Compressor:
         #: time spent reading, chopping, and compressing (summed over all
         #: processes), and writing to the output file
         self.times = {"read": 0.0, "chop": 0.0, "compress": 0.0, "write": 0.0}
+        #: features copied from the input without compressing them again
+        self.features_copied: list[str] = []
+        #: Zstandard compression level of the output (0 for no compression)
+        self.zstd_level = get_zstd_level_kwargs(ds_kwds)
 
     def run(self):
         """Compress all data"""
@@ -286,7 +303,13 @@ class Compressor:
                 get_feature_data(self.hd, "image"))
 
         for feat in features:
-            self.compress_feature(feat)
+            data = get_feature_data(self.hd, feat)
+            if self.is_copyable(data):
+                self.copy_dataset(data, feat)
+                self.features_copied.append(feat)
+                self.add_progress(sizes[feat])
+            else:
+                self.compress_feature(feat)
         if self.crop_event_images:
             self.compress_chopped_image()
         self.wait_for_writes(0)
@@ -423,6 +446,15 @@ class Compressor:
             self.pending_writes.append((future, ds, start, stop - start,
                                         True))
 
+    def copy_dataset(self, ds, feat):
+        """Copy the dataset `ds` to the feature `feat` in the output"""
+        t0 = time.perf_counter()
+        h5py.h5o.copy(src_loc=ds.parent.id,
+                      src_name=ds.name.rsplit("/", 1)[1].encode(),
+                      dst_loc=self.h5out.require_group("events").id,
+                      dst_name=feat.encode())
+        self.times["write"] += time.perf_counter() - t0
+
     def copy_object(self, name):
         """Copy an HDF5 object (if it does not exist in the output)"""
         if name not in self.h5out:
@@ -433,6 +465,17 @@ class Compressor:
                           dst_loc=self.h5out.require_group(group).id,
                           dst_name=obj.encode())
             self.times["write"] += time.perf_counter() - t0
+
+    def is_copyable(self, data) -> bool:
+        """Whether feature data can be copied instead of compressed
+
+        This is the case for HDF5 datasets with all events (not mapped,
+        not chopped) that are already compressed with Zstandard at the
+        output compression level or a higher level.
+        """
+        return (isinstance(data, h5py.Dataset)
+                and len(data) == len(self.hd)
+                and get_zstd_level_dataset(data) >= self.zstd_level)
 
     def add_times(self, times):
         """Add the times (e.g. of a worker job) to `self.times`"""
@@ -558,6 +601,30 @@ def get_feature_data(hd: HDF5Data, feat: str):
         return hd.get_image_cache(feat).h5ds
     else:
         return hd[feat]
+
+
+def get_zstd_level_dataset(ds: h5py.Dataset) -> int:  # type: ignore
+    """Return the Zstandard compression level of an HDF5 dataset
+
+    Returns 0 if the dataset is not compressed with Zstandard.
+    """
+    dcpl = ds.id.get_create_plist()
+    for ii in range(dcpl.get_nfilters()):
+        filter_id, _, cd_values, _ = dcpl.get_filter(ii)
+        if filter_id == ZSTD_FILTER_ID:
+            return int(cd_values[0]) if len(cd_values) else ZSTD_DEFAULT_LEVEL
+    return 0
+
+
+def get_zstd_level_kwargs(ds_kwds: dict) -> int:
+    """Return the Zstandard compression level of dataset keyword arguments
+
+    Returns 0 if the keyword arguments do not define Zstandard compression.
+    """
+    if ds_kwds.get("compression") == ZSTD_FILTER_ID:
+        opts = ds_kwds.get("compression_opts")
+        return int(opts[0]) if opts else ZSTD_DEFAULT_LEVEL
+    return 0
 
 
 def get_input_data(path_in: pathlib.Path,

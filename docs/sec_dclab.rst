@@ -190,6 +190,8 @@ them.
        "box".
    * - Compression
      - Zstandard (levels 1 to 9) or none, with Fletcher-32 checksums.
+       Features that are already compressed with Zstandard at the same or
+       a higher level are copied without compressing them again.
      - Zstandard (level 5) with Fletcher-32 checksums.
    * - Log
      - "dcnum-compress" log with the parameters and the time spent
