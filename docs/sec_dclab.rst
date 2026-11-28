@@ -191,3 +191,9 @@ them.
    * - Compression
      - Zstandard (levels 1 to 9) or none, with Fletcher-32 checksums.
      - Zstandard (level 5) with Fletcher-32 checksums.
+   * - Log
+     - "dcnum-compress" log with the parameters and the time spent
+       reading, chopping, compressing in memory (summed over the
+       processes), and writing to disk, as well as the wall-clock time.
+     - "dclab-compress" log with the input files, the date, and the
+       system, Python, and library versions.

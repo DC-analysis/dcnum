@@ -7,6 +7,9 @@
    with cropped event images (same format and data as
    `dclab-compress --crop-event-images`)
  - enh: support the basin mapping "same" (written by dclab)
+ - enh: `dcnum.write.compress` stores timing information in the
+   "dcnum-compress" log (wall clock, reading, chopping, compression in
+   memory, and writing to disk)
  - ref: new `dcnum.write.get_compression_kwargs` (also used by
    `DCNumPipelineJob`)
  - tests: compare compression results with dclab (optional test
