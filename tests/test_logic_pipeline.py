@@ -1,6 +1,8 @@
 import atexit
 import errno
+import json
 import pathlib
+import platform
 import threading
 import time
 
@@ -1123,6 +1125,11 @@ def test_logs_in_pipeline():
 
         jobdat = " ".join(get_log(hd, time.strftime("dcnum-job-%Y")))
         assert "identifiers" in jobdat
+        jobinfo = json.loads(
+            "\n".join(get_log(hd, time.strftime("dcnum-job-%Y"))))
+        assert jobinfo["python"]["libraries"]["numpy"] == np.__version__
+        assert jobinfo["python"]["version"] == platform.python_version()
+        assert jobinfo["system"]["name"] == platform.system()
 
 
 def test_no_events_found():

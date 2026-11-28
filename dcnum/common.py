@@ -6,6 +6,7 @@ import importlib
 import logging
 import multiprocessing as mp
 import os
+import platform
 import threading
 import time
 
@@ -231,3 +232,67 @@ def setup_h5py(h5py):
 
 h5py = LazyLoader("h5py", action_after_import=setup_h5py)
 """Lazily loaded h5py module"""
+
+
+def get_library_versions_dict(library_name_list):
+    """Return a dictionary with the versions of the given libraries
+
+    Parameters
+    ----------
+    library_name_list: list of str
+        names of the libraries (modules) to import
+
+    Returns
+    -------
+    version_dict: dict
+        library names as keys and their ``__version__`` (or ``version``,
+        e.g. for hdf5plugin) as values; The value is None for libraries
+        that cannot be imported.
+    """
+    version_dict = {}
+    for library_name in library_name_list:
+        try:
+            lib = importlib.import_module(library_name)
+        except ImportError:
+            version = None
+        else:
+            version = getattr(lib, "__version__", None)
+            if version is None:
+                version = getattr(lib, "version", None)
+                if not isinstance(version, str):
+                    version = None
+        version_dict[library_name] = version
+    return version_dict
+
+
+def get_system_info(library_name_list):
+    """Return information about the Python installation and the system
+
+    Parameters
+    ----------
+    library_name_list: list of str
+        names of the libraries whose versions are included
+        (see :func:`get_library_versions_dict`)
+
+    Returns
+    -------
+    info: dict
+        dictionary with the keys "python" (build, implementation,
+        library versions, and version) and "system" (platform
+        information)
+    """
+    return {
+        "python": {
+            "build": ", ".join(platform.python_build()),
+            "implementation": platform.python_implementation(),
+            "libraries": get_library_versions_dict(library_name_list),
+            "version": platform.python_version(),
+        },
+        "system": {
+            "info": platform.platform(),
+            "machine": platform.machine(),
+            "name": platform.system(),
+            "release": platform.release(),
+            "version": platform.version(),
+        },
+    }

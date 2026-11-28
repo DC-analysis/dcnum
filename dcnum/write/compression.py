@@ -16,7 +16,7 @@ import uuid
 import numpy as np
 
 from .._version import version
-from ..common import cpu_count, h5py
+from ..common import cpu_count, get_system_info, h5py
 from ..read import HDF5Data
 from ..read.hdf5_data import get_measurement_identifier
 from . import chop
@@ -693,7 +693,12 @@ def set_image_attrs(ds):
 
 
 def store_compress_log(hd, h5out, ds_kwds, params):
-    """Store the "dcnum-compress" log"""
+    """Store the "dcnum-compress" log
+
+    The log contains the input file, the parameters and timing
+    information in `params`, the date and time (UTC), and the Python,
+    library, and system versions (like the "dclab-compress" log).
+    """
     logs = h5out.require_group("logs")
     if "dcnum-compress" in logs:
         # The input file was compressed with dcnum before.
@@ -701,7 +706,16 @@ def store_compress_log(hd, h5out, ds_kwds, params):
     data = {"dcnum version": version,
             "input file": hd.path.name,
             "input md5_5m": hd.md5_5m,
-            } | params
+            "utc": {
+                "date": time.strftime("%Y-%m-%d", time.gmtime()),
+                "time": time.strftime("%H:%M:%S", time.gmtime()),
+            },
+            } | get_system_info(["cv2",
+                                 "h5py",
+                                 "hdf5plugin",
+                                 "numpy",
+                                 "scipy",
+                                 ]) | params
     hw = HDF5Writer(h5out, ds_kwds=ds_kwds)
     hw.store_log("dcnum-compress", json.dumps(data, indent=2).split("\n"))
 
