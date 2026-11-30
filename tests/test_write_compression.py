@@ -398,6 +398,36 @@ def test_compress_tap_output(tmp_path, crop_event_images):
                                       equal_nan=data.dtype.kind == "f"), feat
 
 
+def test_compress_tap_output_basin_definition_compressed(tmp_path):
+    """Features from file basins are written to the output file"""
+    _, path_tap = get_tap_output(tmp_path)
+
+    # store basin definitions uncompressed
+    with h5py.File(path_tap, "a") as h5:
+        assert is_compressed(h5)
+        basin_keys = list(h5["basins"].keys())
+        assert basin_keys
+        for bk in basin_keys:
+            data = h5["basins"][bk][:]
+            dtype = h5["basins"][bk].dtype
+            chunks = h5["basins"][bk].chunks
+            del h5["basins"][bk]
+            h5["basins"].create_dataset(
+                name=bk,
+                data=data,
+                dtype=dtype,
+                chunks=chunks)
+        assert not is_compressed(h5)
+
+    path_out = tmp_path / "out.rtdc"
+    write.compress(path_tap, path_out,
+                   crop_event_images=False,
+                   num_procs=2)
+
+    with h5py.File(path_out) as h5:
+        assert is_compressed(h5)
+
+
 def test_compress_tap_output_basin_paths(tmp_path):
     """Moved basin files can be specified with `basin_paths`"""
     path_in, path_tap = get_tap_output(tmp_path)

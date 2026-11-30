@@ -459,15 +459,41 @@ class Compressor:
         self.times["write"] += time.perf_counter() - t0
 
     def copy_object(self, name):
-        """Copy an HDF5 object (if it does not exist in the output)"""
+        """Copy and compress an HDF5 object (if non-existent in the output)"""
         if name not in self.h5out:
-            t0 = time.perf_counter()
-            group, obj = name.rsplit("/", 1)
-            h5py.h5o.copy(src_loc=self.h5in[group].id,
-                          src_name=obj.encode(),
-                          dst_loc=self.h5out.require_group(group).id,
-                          dst_name=obj.encode())
-            self.times["write"] += time.perf_counter() - t0
+            object = self.h5in[name]
+            if isinstance(object, h5py.Group):
+                # recurse
+                self.h5out.require_group(name)
+                for key in object:
+                    self.copy_object(f"{name}/{key}")
+            elif get_zstd_level_dataset(object) >= self.zstd_level:
+                # copy the data
+                t0 = time.perf_counter()
+                grp, obj = name.rsplit("/", 1)
+                h5py.h5o.copy(src_loc=self.h5in[grp].id,
+                              src_name=obj.encode(),
+                              dst_loc=self.h5out.require_group(grp).id,
+                              dst_name=obj.encode())
+                self.times["write"] += time.perf_counter() - t0
+            else:
+                # TODO:
+                #   Incorporate this into the `self.executor` workflow
+                #   for features like fluorescence traces.
+
+                # compress the data
+                t0 = time.perf_counter()
+                grp, obj = name.rsplit("/", 1)
+                group = self.h5out.require_group(grp)
+                group.create_dataset(name=obj,
+                                     shape=object.shape,
+                                     dtype=object.dtype,
+                                     chunks=object.chunks,
+                                     **self.ds_kwds)
+                self.times["write"] += time.perf_counter() - t0
+
+            # copy metadata
+            self.h5out[name].attrs.update(object.attrs)
 
     def is_copyable(self, data) -> bool:
         """Whether feature data can be copied instead of compressed
@@ -678,6 +704,23 @@ def get_input_data(path_in: pathlib.Path,
                   basins=basins)
     hd0.close()
     return hd
+
+
+def is_compressed(h5obj, min_level=5):
+    """Recursive check for compression"""
+    if h5obj is None:
+        # dangling link (see `check_external_links`)
+        return True
+    elif isinstance(h5obj, h5py.Dataset):
+        # reglar dataset
+        return get_zstd_level_dataset(h5obj) >= min_level
+    elif isinstance(h5obj, h5py.Group):
+        for key in h5obj:
+            if not is_compressed(h5obj[key]):
+                return False
+    else:
+        raise ValueError(f"Unknown object: {h5obj}")
+    return True
 
 
 def is_same_file(path_a: pathlib.Path, path_b: pathlib.Path) -> bool:
