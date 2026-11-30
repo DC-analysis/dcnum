@@ -412,7 +412,10 @@ class Compressor:
             maxshape=(None, 5),
             chunks=HDF5Writer.get_best_nd_chunks((5,), index.dtype),
             **self.ds_kwds)
-        chop.store_chopped_basin(self.h5out, "image")
+        chop.store_chopped_basin(
+            h5=self.h5out,
+            feat="image",
+            ds_kwds=self.ds_kwds)
         self.times["write"] += time.perf_counter() - t0
 
     def compress_feature(self, feat):

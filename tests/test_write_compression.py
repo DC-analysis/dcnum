@@ -10,7 +10,7 @@ import pytest
 from dcnum import logic, read, write
 from dcnum.write import chop
 from dcnum.write.compression import (
-    get_zstd_level_dataset, get_zstd_level_kwargs)
+    get_zstd_level_dataset, get_zstd_level_kwargs, is_compressed)
 
 from helper_methods import extract_data, find_data, retrieve_data
 
@@ -118,6 +118,8 @@ def test_compress_chopped_same_as_dclab(tmp_path, num_procs):
                    num_procs=num_procs)
     assert_chopped_identical(path_out, path_ref)
     with read.HDF5Data(path_out) as hd, read.HDF5Data(path_ref) as hr:
+        assert is_compressed(hd.h5)
+        assert is_compressed(hr.h5)
         assert "image" not in hd.h5["events"]
         assert hd.is_chopped("image")
         assert np.array_equal(hd.image[:], hr.image[:])

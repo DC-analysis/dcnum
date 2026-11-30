@@ -341,11 +341,13 @@ def get_dilation_structure(crop_method: Literal["box", "dilation"],
 
 def store_chopped_basin(h5: h5py.File,  # type: ignore
                         feat: str,
+                        ds_kwds: dict | None = None,
                         ) -> str:
     """Write the basin definition for chopped data in `basin_events/feat`
 
     Returns the name of the basin dataset in the "basins" group.
     """
+    ds_kwds = ds_kwds or {}
     b_data = {
         "description": None,
         "features": [feat],
@@ -365,5 +367,7 @@ def store_chopped_basin(h5: h5py.File,  # type: ignore
         basins.create_dataset(
             name=key,
             data=blines,
-            dtype=f"S{max([len(b) for b in blines])}")
+            dtype=f"S{max([len(b) for b in blines])}",
+            **ds_kwds,
+            )
     return key
