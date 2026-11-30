@@ -201,6 +201,8 @@ def test_median_rollmed_kernel_size_equals_data_size(tmp_path):
     assert np.all(image_bg == ref[np.newaxis])
 
 
+@pytest.mark.filterwarnings(
+    "ignore::dcnum.write.writer.CreatingFileWithoutBasinWarning")
 def test_median_rollmed_small_file(tmp_path):
     event_count = 34
     kernel_size = 200
