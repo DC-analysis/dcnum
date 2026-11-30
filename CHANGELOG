@@ -1,6 +1,7 @@
 0.32.1
  - fix: chopped basin information was not compressed
  - fix: compression skipped non-feature dataset compression
+ - enh: allow to specify maximum dataset size when getting chunk shape
 0.32.0
  - feat: support reading chopped image data (internal "h5datasetchop"
    basins written by `dclab-compress --crop-event-images`); the pipeline

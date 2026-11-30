@@ -169,6 +169,7 @@ def test_compress_chopped_input_without_cropping(tmp_path):
     path_out = tmp_path / "out.rtdc"
     write.compress(path_ref, path_out, num_procs=1)
     with read.HDF5Data(path_out) as hd, read.HDF5Data(path_ref) as hr:
+        assert is_compressed(hd.h5)
         assert not hd.is_chopped("image")
         assert not hd.is_chopped("mask")
         assert "image" in hd.h5["events"]
@@ -354,6 +355,24 @@ def test_compress_raw_data(tmp_path):
         assert np.array_equal(hd.image[:], hr.image[:])
 
 
+def test_compress_raw_data_small(tmp_path):
+    """Raw data can only be compressed without cropping"""
+    path_in = retrieve_data("fmt-hdf5_cytoshot_full-features_2023.zip")
+    path_raw = tmp_path / "raw.rtdc"
+    with h5py.File(path_in) as h5, h5py.File(path_raw, "w") as h5raw:
+        h5raw.attrs.update(h5.attrs)
+        h5raw.attrs["experiment:event count"] = 3
+        h5raw.require_group("events")
+        for feat in ["image", "frame", "time"]:
+            h5raw[f"events/{feat}"] = h5[f"events/{feat}"][:3]
+
+    write.compress(path_raw, tmp_path / "out.rtdc", num_procs=2)
+    with read.HDF5Data(tmp_path / "out.rtdc") as hd, \
+            read.HDF5Data(path_raw) as hr:
+        assert sorted(hd.keys()) == ["frame", "image", "time"]
+        assert np.array_equal(hd.image[:], hr.image[:])
+
+
 def test_compress_no_image(tmp_path):
     path_in = retrieve_data("fmt-hdf5_cytoshot_full-features_2023.zip")
     with h5py.File(path_in, "a") as h5:
@@ -527,6 +546,7 @@ def test_compress_default_num_procs_and_trace(tmp_path):
     path_out = tmp_path / "out.rtdc"
     write.compress(path_in, path_out)
     with h5py.File(path_out) as h5:
+        assert is_compressed(h5["events/trace"])
         assert np.array_equal(h5["events/trace/fl1_raw"][:], trace)
         assert "image" in h5["events"]
 

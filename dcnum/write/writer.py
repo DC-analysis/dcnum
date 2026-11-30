@@ -91,7 +91,8 @@ class HDF5Writer:
 
     @staticmethod
     def get_best_nd_chunks(item_shape: tuple[int, ...],
-                           feat_dtype: np.dtype | type = np.float64
+                           feat_dtype: np.dtype | type = np.float64,
+                           max_length: int | None = None,
                            ) -> tuple[int, ...]:
         """Return best chunks for HDF5 datasets
 
@@ -107,6 +108,8 @@ class HDF5Writer:
             shape of one event (e.g. ``()`` for scalar features)
         feat_dtype: np.dtype
             dtype of the feature
+        max_length: int
+            maximum length of the chunk (first item in returned tuple)
 
         Returns
         -------
@@ -123,6 +126,9 @@ class HDF5Writer:
         # Set maximum chunk size to 1000, so that we are not continuously
         # rewriting data when there are a lot of events.
         chunk_size_int = min(1000, max(10, int(np.floor(chunk_size))))
+        if max_length:
+            chunk_size_int = min(max_length, chunk_size_int)
+
         return tuple([chunk_size_int] + list(item_shape))
 
     def require_feature(self,

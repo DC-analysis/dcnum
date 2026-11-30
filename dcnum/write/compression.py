@@ -485,11 +485,14 @@ class Compressor:
                 t0 = time.perf_counter()
                 grp, obj = name.rsplit("/", 1)
                 group = self.h5out.require_group(grp)
-                group.create_dataset(name=obj,
-                                     shape=object.shape,
-                                     dtype=object.dtype,
-                                     chunks=object.chunks,
-                                     **self.ds_kwds)
+                group.create_dataset(
+                    name=obj,
+                    data=object,
+                    chunks=HDF5Writer.get_best_nd_chunks(
+                        object[0].shape,
+                        feat_dtype=object.dtype,
+                        max_length=len(object)),
+                    **self.ds_kwds)
                 self.times["write"] += time.perf_counter() - t0
 
             # copy metadata
