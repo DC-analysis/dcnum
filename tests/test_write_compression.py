@@ -1,7 +1,9 @@
 import json
 import logging
+import platform
 
 import h5py
+import hdf5plugin
 import numpy as np
 import pytest
 
@@ -266,6 +268,15 @@ def test_compress_log(tmp_path):
         assert log1["crop_method"] == "dilation"
         assert log1["compression"] == "zstd-5"
         assert log1["input file"] == path_in.name
+        # version information (like in the "dclab-compress" log)
+        assert log1["python"]["version"] == platform.python_version()
+        assert log1["python"]["libraries"]["numpy"] == np.__version__
+        assert log1["python"]["libraries"]["h5py"] == h5py.__version__
+        assert log1["python"]["libraries"]["hdf5plugin"] == \
+            hdf5plugin.version
+        assert log1["system"]["name"] == platform.system()
+        assert log1["utc"]["date"].count("-") == 2
+        assert log1["utc"]["time"].count(":") == 2
         log2 = json.loads("\n".join(hd2.logs["dcnum-compress"]))
         assert not log2["crop_event_images"]
         assert log2["input file"] == path_1.name

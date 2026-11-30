@@ -3,14 +3,12 @@ from __future__ import annotations
 
 import atexit
 import datetime
-import importlib
 import json
 import logging
 from logging.handlers import QueueListener
 import multiprocessing as mp
 import os
 import pathlib
-import platform
 import socket
 import threading
 import time
@@ -20,7 +18,8 @@ import uuid
 import numpy as np
 
 from ..common import (
-    DCNUMHaltInterrupt, h5py, join_worker, start_workers_threaded
+    DCNUMHaltInterrupt, get_system_info, h5py, join_worker,
+    start_workers_threaded
 )
 from ..feat.feat_background.base import get_available_background_methods
 from ..segm import SegmenterManagerThread, UNISegmenter, get_segmenters
@@ -562,33 +561,20 @@ class DCNumJobRunner(threading.Thread):
                              "pipeline": {"identifiers": self.ppdict,
                                           "hash": self.pphash,
                                           },
-                             "python": {
-                                 "build": ", ".join(platform.python_build()),
-                                 "implementation":
-                                     platform.python_implementation(),
-                                 "libraries": get_library_versions_dict([
-                                     "cv2",
-                                     "h5py",
-                                     "llvmlite",
-                                     "mahotas",
-                                     "mpmath",
-                                     "networkx",
-                                     "numba",
-                                     "numpy",
-                                     "openvino",
-                                     "scipy",
-                                     "sympy",
-                                     "torch",
-                                 ]),
-                                 "version": platform.python_version(),
-                                 },
-                             "system": {
-                                 "info": platform.platform(),
-                                 "machine": platform.machine(),
-                                 "name": platform.system(),
-                                 "release": platform.release(),
-                                 "version": platform.version(),
-                                 },
+                             **get_system_info([
+                                 "cv2",
+                                 "h5py",
+                                 "llvmlite",
+                                 "mahotas",
+                                 "mpmath",
+                                 "networkx",
+                                 "numba",
+                                 "numpy",
+                                 "openvino",
+                                 "scipy",
+                                 "sympy",
+                                 "torch",
+                             ]),
                              "tasks": {"background": redo_bg,
                                        "segmentation": redo_seg
                                        },
@@ -1281,29 +1267,3 @@ class DCNumJobRunner(threading.Thread):
             else:
                 self.logger.info(
                     "Finished segmentation and feature extraction")
-
-
-def get_library_versions_dict(library_name_list):
-    """Return a dictionary with the versions of the given libraries
-
-    Parameters
-    ----------
-    library_name_list: list of str
-        names of the libraries (modules) to import
-
-    Returns
-    -------
-    version_dict: dict
-        library names as keys and their ``__version__`` as values;
-        The value is None for libraries that cannot be imported.
-    """
-    version_dict = {}
-    for library_name in library_name_list:
-        try:
-            lib = importlib.import_module(library_name)
-        except ImportError:
-            version = None
-        else:
-            version = lib.__version__
-        version_dict[library_name] = version
-    return version_dict

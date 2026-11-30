@@ -194,8 +194,9 @@ them.
        a higher level are copied without compressing them again.
      - Zstandard (level 5) with Fletcher-32 checksums.
    * - Log
-     - "dcnum-compress" log with the parameters and the time spent
+     - "dcnum-compress" log with the parameters, the time spent
        reading, chopping, compressing in memory (summed over the
-       processes), and writing to disk, as well as the wall-clock time.
+       processes), and writing to disk, the wall-clock time, the date,
+       and the system, Python, and library versions.
      - "dclab-compress" log with the input files, the date, and the
        system, Python, and library versions.
