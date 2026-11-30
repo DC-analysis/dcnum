@@ -1,20 +1,14 @@
-0.31.5
+0.32.0
  - feat: support reading chopped image data (internal "h5datasetchop"
    basins written by `dclab-compress --crop-event-images`); the pipeline
    accepts chopped input data and logs a warning
  - feat: `dcnum.write.compress` writes a compressed copy of an .rtdc file
-   in parallel, including the features of its file basins, optionally
-   with cropped event images (same format and data as
-   `dclab-compress --crop-event-images`)
+   in parallel (skipping already compressed data), including the features
+   of its file basins, optionally with cropped event images (same format and
+   data as `dclab-compress --crop-event-images`); the "dcnum-compress" log
+   contains timing information (wall clock, reading, chopping, compression in
+   memory, and writing to disk), as well as system and library information
  - enh: support the basin mapping "same" (written by dclab)
- - enh: `dcnum.write.compress` stores timing information in the
-   "dcnum-compress" log (wall clock, reading, chopping, compression in
-   memory, and writing to disk)
- - enh: `dcnum.write.compress` copies features that are already compressed
-   with Zstandard at the requested or a higher level instead of compressing
-   them again
- - enh: `dcnum.write.compress` stores the date and the Python, library, and
-   system versions in the "dcnum-compress" log (like `dclab-compress`)
  - ref: new `dcnum.write.get_compression_kwargs` (also used by
    `DCNumPipelineJob`)
  - ref: move `get_library_versions_dict` from `dcnum.logic.ctrl` to
@@ -22,7 +16,6 @@
    "dcnum-job" log of the pipeline)
  - tests: compare compression results with dclab (optional test
    dependency)
-
 0.31.4
  - fix: the pipeline stopped with "Universal workers failed to spawn"
    when starting the universal workers took longer than 10 s per worker
